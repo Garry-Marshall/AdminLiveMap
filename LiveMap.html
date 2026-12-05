@@ -232,7 +232,8 @@
   const NAMES_ZOOM_ABOVE = 60;     // more players online: names only when zoomed in
   const MANY_MARKERS = 1500;       // more sleepers or bases: small squares when zoomed out
   const LIST_MAX = 100;            // player list rows shown at once
-  const GRID_CELL = 1024 / 7;
+  // Like the game: a whole number of squares of about 146 m, stretched to fill the map (150 m on a 4500 map)
+  function gridCount(size) { return Math.max(1, Math.floor(size / (1024 / 7))); }
   const ID = { map: 7001, players: 7002, trails: 7003, bases: 7004, info: 7005, chatTail: 7006, say: 7007,
     sleepers: 7008, deaths: 7009, trail: 7010, heat: 7011 };
   const HEAT_MS = 60000;            // the server shares a heatmap answer for a minute
@@ -514,7 +515,8 @@
   function gridOf(x, z) {
     const size = mapInfo ? mapInfo.size : worldSize;
     if (!size) return '';
-    const half = size / 2, col = Math.floor((x + half) / GRID_CELL), row = Math.floor((half - z) / GRID_CELL);
+    const n = gridCount(size), cell = size / n, half = size / 2;
+    const col = Math.min(n - 1, Math.floor((x + half) / cell)), row = Math.min(n - 1, Math.floor((half - z) / cell));
     return col < 0 || row < 0 ? '' : gridName(col) + row;
   }
   function playerData(id) { const e = online.get(id); return e ? e.data : sleepers.get(id); }
@@ -1377,9 +1379,9 @@
   }
   function bucket(map, col, p) { let a = map.get(col); if (!a) map.set(col, a = []); a.push(p); }
   function drawGrid() {
-    const half = mapInfo.size / 2, cell = mapInfo.cell, n = Math.ceil(mapInfo.size / cell);
+    const half = mapInfo.size / 2, n = gridCount(mapInfo.size);
     const a = w2s(-half, half), b = w2s(half, -half);
-    const cellPx = (b[0] - a[0]) / (mapInfo.size / cell);
+    const cellPx = (b[0] - a[0]) / n;
     g.strokeStyle = 'rgba(0,0,0,.28)'; g.lineWidth = 1;
     g.beginPath();
     for (let i = 0; i <= n; i++) {
