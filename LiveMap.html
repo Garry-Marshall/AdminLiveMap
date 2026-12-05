@@ -233,7 +233,7 @@
   const MANY_MARKERS = 1500;       // more sleepers or bases: small squares when zoomed out
   const LIST_MAX = 100;            // player list rows shown at once
   // Like the game: a whole number of squares of about 146 m, stretched to fill the map (150 m on a 4500 map)
-  function gridCount(size) { return Math.max(1, Math.floor(size / (1024 / 7))); }
+  function gridCount(size) { return Math.max(1, Math.floor(size / 146.2857 + 0.001)); } // same as MapHelper.GridCellsAcross
   const ID = { map: 7001, players: 7002, trails: 7003, bases: 7004, info: 7005, chatTail: 7006, say: 7007,
     sleepers: 7008, deaths: 7009, trail: 7010, heat: 7011 };
   const HEAT_MS = 60000;            // the server shares a heatmap answer for a minute
