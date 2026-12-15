@@ -9,7 +9,7 @@ using Stopwatch = System.Diagnostics.Stopwatch;
 
 namespace Oxide.Plugins
 {
-    [Info("Admin Live Map", "Guerisse", "1.3.0")]
+    [Info("Admin Live Map", "Guerisse", "1.3.1")]
     [Description("Feeds the Admin Live Map web page over RCON: players, trails, deaths, bases, raids and the map image")]
     public class AdminLiveMap : RustPlugin
     {
@@ -360,7 +360,7 @@ namespace Oxide.Plugins
             foreach (var p in BasePlayer.activePlayerList)
             {
                 // Connected but not awake yet: also in the sleepers list.
-                if (p == null || p.IsNpc || !p.userID.IsSteamId() || !seen.Add(p.userID)) continue;
+                if (p == null || p.IsNpc || !ExtensionMethods.IsSteamId(p.userID) || !seen.Add(p.userID)) continue;
                 var pos = p.transform.position;
 
                 string mounted = null;
@@ -393,7 +393,7 @@ namespace Oxide.Plugins
             // Skip sleepers that are online.
             int n = 0;
             foreach (var p in BasePlayer.sleepingPlayerList)
-                if (p != null && !p.IsNpc && p.userID.IsSteamId() && !_seen.Contains(p.userID)) n++;
+                if (p != null && !p.IsNpc && ExtensionMethods.IsSteamId(p.userID) && !_seen.Contains(p.userID)) n++;
             return n;
         }
 
@@ -485,7 +485,7 @@ namespace Oxide.Plugins
         {
             foreach (var p in BasePlayer.sleepingPlayerList)
             {
-                if (p == null || p.IsNpc || !p.userID.IsSteamId() || online.Contains(p.userID)) continue;
+                if (p == null || p.IsNpc || !ExtensionMethods.IsSteamId(p.userID) || online.Contains(p.userID)) continue;
                 var pos = p.transform.position;
                 into.Add(new PlayerSnap
                 {
@@ -537,7 +537,7 @@ namespace Oxide.Plugins
 
             foreach (var p in BasePlayer.activePlayerList)
             {
-                if (p == null || p.IsNpc || p.IsDead() || !p.userID.IsSteamId()) continue;
+                if (p == null || p.IsNpc || p.IsDead() || !ExtensionMethods.IsSteamId(p.userID)) continue;
                 var pos = p.transform.position;
                 List<TrailPoint> trail;
                 if (!_trails.TryGetValue(p.userID, out trail)) _trails[p.userID] = trail = new List<TrailPoint>();
@@ -695,7 +695,7 @@ namespace Oxide.Plugins
 
         private void OnPlayerDeath(BasePlayer player, HitInfo info)
         {
-            if (player == null || player.IsNpc || !player.userID.IsSteamId()) return;
+            if (player == null || player.IsNpc || !ExtensionMethods.IsSteamId(player.userID)) return;
             try
             {
                 var pos = player.transform.position;
@@ -716,7 +716,7 @@ namespace Oxide.Plugins
                 {
                     rec.killer = "themselves";
                 }
-                else if (killerPlayer != null && !killerPlayer.IsNpc && killerPlayer.userID.IsSteamId())
+                else if (killerPlayer != null && !killerPlayer.IsNpc && ExtensionMethods.IsSteamId(killerPlayer.userID))
                 {
                     rec.killer = killerPlayer.displayName;
                     rec.killerId = killerPlayer.UserIDString;
@@ -1052,7 +1052,7 @@ namespace Oxide.Plugins
             _news.Add(new EventNews
             {
                 Id = _nextNewsId++, Time = Now(), Kind = kind, What = what,
-                By = by != null && !by.IsNpc && by.userID.IsSteamId() ? by.displayName : null,
+                By = by != null && !by.IsNpc && ExtensionMethods.IsSteamId(by.userID) ? by.displayName : null,
                 X = pos.x, Z = pos.z, Grid = MapHelper.PositionToString(pos)
             });
             _playersReply.Json = null;
@@ -1219,9 +1219,9 @@ namespace Oxide.Plugins
 
         private void NoteRaid(BuildingPrivlidge tc, BasePlayer by, int explosives, int destroyed)
         {
-            if (tc == null || tc.IsDestroyed || tc.net == null || by == null || by.IsNpc || !by.userID.IsSteamId()) return;
+            if (tc == null || tc.IsDestroyed || tc.net == null || by == null || by.IsNpc || !ExtensionMethods.IsSteamId(by.userID)) return;
             ulong owner = tc.OwnerID;
-            if (!owner.IsSteamId()) return;                // event bases, unowned cupboards
+            if (!ExtensionMethods.IsSteamId(owner)) return;                // event bases, unowned cupboards
             if (by.userID == owner || tc.IsAuthed(by)) return; // own base
             if (by.currentTeam != 0)
             {
