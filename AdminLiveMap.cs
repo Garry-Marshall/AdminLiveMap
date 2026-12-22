@@ -9,7 +9,7 @@ using Stopwatch = System.Diagnostics.Stopwatch;
 
 namespace Oxide.Plugins
 {
-    [Info("Admin Live Map", "Guerisse", "1.3.1")]
+    [Info("Admin Live Map", "Guerisse", "1.3.2")]
     [Description("Feeds the Admin Live Map web page over RCON: players, trails, deaths, bases, raids and the map image")]
     public class AdminLiveMap : RustPlugin
     {
@@ -214,35 +214,76 @@ namespace Oxide.Plugins
 
         private void OnServerInitialized()
         {
-            try { _deaths = Interface.Oxide.DataFileSystem.ReadObject<List<DeathRecord>>(DeathsFile) ?? new List<DeathRecord>(); }
-            catch { _deaths = new List<DeathRecord>(); }
-            foreach (var d in _deaths) if (d.id >= _nextDeathId) _nextDeathId = d.id + 1;
-            PruneDeaths();
-
+            LoadDeaths();
             LoadHeat();
+            _started = true;
             FindEvents();
 
             timer.Every(_config.TrailInterval, SampleTrails);
             SampleTrails();
         }
 
-        private void OnServerSave()
-        {
-            SaveDeaths();
-            SaveHeat();
-        }
+        private void OnServerSave() => SaveHistory();
 
-        private void Unload()
-        {
-            SaveDeaths();
-            SaveHeat();
-        }
+        private void Unload() => SaveHistory();
 
         // New save = wipe: reset the wipe heatmap.
         private void OnNewSave(string filename)
         {
             _heat = null;
-            Interface.Oxide.DataFileSystem.WriteObject(HeatFile, new HeatData());
+            _heatWiped = true;
+            TryWrite(HeatFile, new HeatData());
+        }
+
+        #endregion
+
+        #region Data files
+
+        // A file that exists but can't be read is never overwritten. Every save tries to read it again first.
+
+        private bool _started, _deathsLoaded, _heatLoaded;
+
+        private void SaveHistory()
+        {
+            if (!_started) return; // nothing loaded yet
+            SaveDeaths();
+            SaveHeat();
+        }
+
+        // True: read, or no file yet (data = null). False: unreadable.
+        private bool TryRead<T>(string file, bool firstTry, out T data) where T : class
+        {
+            data = null;
+            try
+            {
+                if (!Interface.Oxide.DataFileSystem.ExistsDatafile(file)) return true;
+                data = Interface.Oxide.DataFileSystem.ReadObject<T>(file);
+                if (data == null) throw new JsonException("the file is empty");
+                if (!firstTry) Puts($"Data file {file}.json can be read again. Its history is restored.");
+                return true;
+            }
+            catch (Exception e)
+            {
+                data = null;
+                if (firstTry)
+                    PrintError($"Could not read data file {file}.json ({e.Message}). It will not be overwritten. " +
+                               "The plugin tries again at every server save; repair the file, or delete it to start from zero.");
+                return false;
+            }
+        }
+
+        private bool TryWrite<T>(string file, T data)
+        {
+            try
+            {
+                Interface.Oxide.DataFileSystem.WriteObject(file, data);
+                return true;
+            }
+            catch (Exception e)
+            {
+                PrintWarning($"Could not save data file {file}.json: {e.Message}");
+                return false;
+            }
         }
 
         #endregion
@@ -661,10 +702,29 @@ namespace Oxide.Plugins
             public string grid;
         }
 
+        private void LoadDeaths()
+        {
+            List<DeathRecord> saved;
+            _deathsLoaded = TryRead(DeathsFile, !_started, out saved);
+            if (saved != null)
+            {
+                saved.RemoveAll(d => d == null);
+                _deaths.InsertRange(0, saved); // before any deaths since the failed read
+                foreach (var d in saved) if (d.id >= _nextDeathId) _nextDeathId = d.id + 1;
+            }
+            else if (!_deathsLoaded && !_started)
+            {
+                _nextDeathId = (int)(Now() - 1600000000L); // above every id in the unreadable file
+            }
+            PruneDeaths();
+        }
+
         private void SaveDeaths()
         {
+            if (!_deathsLoaded) LoadDeaths();
+            if (!_deathsLoaded) return;
             PruneDeaths();
-            Interface.Oxide.DataFileSystem.WriteObject(DeathsFile, _deaths);
+            TryWrite(DeathsFile, _deaths);
         }
 
         private void PruneDeaths()
@@ -1303,7 +1363,7 @@ namespace Oxide.Plugins
         private const string HeatActivity = "activity", HeatDeaths = "deaths", HeatPvp = "pvp";
         private const float HeatCacheSeconds = 60f;
         private HeatData _heat;
-        private bool _heatDirty;
+        private bool _heatDirty, _heatWiped;
         private readonly Dictionary<string, CachedReply> _heatReplies = new Dictionary<string, CachedReply>();
 
         private class HeatLayer
@@ -1325,23 +1385,55 @@ namespace Oxide.Plugins
 
         private void LoadHeat()
         {
-            try { _heat = Interface.Oxide.DataFileSystem.ReadObject<HeatData>(HeatFile); }
-            catch { _heat = null; }
-            if (_heat == null || _heat.Key != HeatKey() || _heat.Layers == null)
-                _heat = new HeatData { Key = HeatKey() };
-            foreach (var layer in _heat.Layers.Values)
+            var recent = _heat; // counted since a failed read
+            HeatData saved = null;
+            _heatLoaded = _heatWiped || TryRead(HeatFile, !_started, out saved);
+            if (saved == null || saved.Key != HeatKey() || saved.Layers == null)
             {
+                if (_heat == null) _heat = new HeatData { Key = HeatKey() };
+                return;
+            }
+            foreach (var name in new List<string>(saved.Layers.Keys))
+            {
+                var layer = saved.Layers[name] ?? (saved.Layers[name] = new HeatLayer());
                 if (layer.Total == null) layer.Total = new Dictionary<int, int>();
                 if (layer.Hours == null || layer.Hours.Length != 24) layer.Hours = new Dictionary<int, int>[24];
                 if (layer.HourOf == null || layer.HourOf.Length != 24) layer.HourOf = new long[24];
+            }
+            _heat = saved;
+            if (recent != null)
+                foreach (var kv in recent.Layers) MergeLayer(Layer(kv.Key), kv.Value);
+        }
+
+        private static void MergeLayer(HeatLayer to, HeatLayer from)
+        {
+            AddCounts(to.Total, from.Total);
+            for (int h = 0; h < 24; h++)
+            {
+                if (from.Hours[h] == null || from.HourOf[h] < to.HourOf[h]) continue;
+                if (to.Hours[h] != null && to.HourOf[h] == from.HourOf[h]) AddCounts(to.Hours[h], from.Hours[h]);
+                else to.Hours[h] = from.Hours[h];
+                to.HourOf[h] = from.HourOf[h];
+            }
+            to.Tens = from.Tens; // never saved, so only the recent data has them
+            to.TenOf = from.TenOf;
+        }
+
+        private static void AddCounts(Dictionary<int, int> to, Dictionary<int, int> from)
+        {
+            foreach (var kv in from)
+            {
+                int v;
+                to.TryGetValue(kv.Key, out v);
+                to[kv.Key] = v + kv.Value;
             }
         }
 
         private void SaveHeat()
         {
-            if (_heat == null || !_heatDirty) return;
-            Interface.Oxide.DataFileSystem.WriteObject(HeatFile, _heat);
-            _heatDirty = false;
+            if (!_heatLoaded) LoadHeat();
+            if (!_heatLoaded || _heat == null || !_heatDirty) return;
+            if (TryWrite(HeatFile, _heat)) _heatDirty = false;
         }
 
         private HeatLayer Layer(string name)
