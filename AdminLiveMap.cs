@@ -9,7 +9,7 @@ using Stopwatch = System.Diagnostics.Stopwatch;
 
 namespace Oxide.Plugins
 {
-    [Info("Admin Live Map", "Guerisse", "1.3.2")]
+    [Info("Admin Live Map", "Guerisse", "1.3.3")]
     [Description("Feeds the Admin Live Map web page over RCON: players, trails, deaths, bases, raids and the map image")]
     public class AdminLiveMap : RustPlugin
     {
